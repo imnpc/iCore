@@ -60,6 +60,10 @@ class UserController extends Controller
             return $this->fail(__('api.errors.account_banned'), 403);
         }
 
+        if ($user->isDisabled()) {
+            return $this->fail(__('api.errors.account_disabled'), 403);
+        }
+
         // 谷歌验证器
         if ($user->app_authentication_secret) {
             $google2fa = new Google2FA; // 谷歌验证器
@@ -186,7 +190,7 @@ class UserController extends Controller
             }
             // 上级必须真实存在且未被封禁，避免伪造挂靠与脏数据。
             $parent = User::query()->find($decode_id[0]);
-            if (! $parent || $parent->isBanned()) {
+            if (! $parent || $parent->isBanned() || $parent->isDisabled()) {
                 return $this->fail(__('api.errors.invite_code_invalid'), 403);
             }
             $parent_id = (int) $parent->getKey();

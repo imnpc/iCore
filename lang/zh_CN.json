@@ -55,6 +55,7 @@
     "Whoops!": "哎呀！",
     "You are receiving this email because we received a password reset request for your account.": "您收到此电子邮件是因为我们收到了您帐户的密码重设请求。",
     "api.errors.account_banned": "您的账号已被禁用，请联系管理员",
+    "api.errors.account_disabled": "您的账号已被禁用，请联系管理员",
     "api.errors.authentication_failed": "认证失败，请重新登录",
     "api.errors.authorization_failed": "权限不足，拒绝访问",
     "api.errors.avatar_upload_failed": "头像上传失败",

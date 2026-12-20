@@ -48,6 +48,7 @@ class Admin extends Authenticatable implements BannableContract, FilamentUser, H
     {
         return LogOptions::defaults()
             ->logFillable()
+            ->logExcept(['password', 'app_authentication_secret', 'app_authentication_recovery_codes', 'remember_token'])
             ->logOnlyDirty()
             ->dontLogIfAttributesChangedOnly(['updated_at'])
             ->dontLogEmptyChanges();
@@ -113,6 +114,14 @@ class Admin extends Authenticatable implements BannableContract, FilamentUser, H
     public function canAccessPanel(Panel $panel): bool
     {
         return (int) $this->status === 1 && ! $this->isBanned();
+    }
+
+    /**
+     * 是否被禁用（status 为 1 表示启用，其余状态均视为禁用）。
+     */
+    public function isDisabled(): bool
+    {
+        return (int) $this->status !== 1;
     }
 
     public function isAdmin(): bool

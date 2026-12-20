@@ -7,7 +7,7 @@ use Cog\Contracts\Ban\Bannable as BannableContract;
 use Illuminate\Http\Request;
 
 /**
- * 封禁用户禁止访问
+ * 封禁或禁用用户禁止访问
  */
 class ForbidBannedUser
 {
@@ -24,6 +24,10 @@ class ForbidBannedUser
 
         if ($user && $user instanceof BannableContract && $user->isBanned()) {
             abort(403, __('api.errors.account_banned'));
+        }
+
+        if ($user && method_exists($user, 'isDisabled') && $user->isDisabled()) {
+            abort(403, __('api.errors.account_disabled'));
         }
 
         return $next($request);

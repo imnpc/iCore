@@ -30,12 +30,22 @@ class UserFactory extends Factory
             'name' => fake()->name(),
             'email' => fake()->unique()->safeEmail(),
             'mobile' => fake()->unique()->numerify('1##########'),
-            'status' => fake()->numberBetween(0, 1),
+            'status' => 1,
             'parent_id' => 0,
             'email_verified_at' => now(),
             'password' => static::$password ??= Hash::make('password'),
             'remember_token' => Str::random(10),
         ];
+    }
+
+    /**
+     * 将账号标记为禁用状态。
+     */
+    public function disabled(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'status' => 0,
+        ]);
     }
 
     /**
