@@ -53,6 +53,30 @@ class UploadEndpointTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_upload_rejects_xml_files(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->post('/api/v1/utils/upload', [
+            'file' => UploadedFile::fake()->createWithContent('data.xml', '<?xml version="1.0"?><root><script>alert(1)</script></root>'),
+            'type' => 1,
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable();
+    }
+
+    public function test_upload_rejects_html_content_disguised_as_text_file(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->post('/api/v1/utils/upload', [
+            'file' => UploadedFile::fake()->createWithContent('note.txt', '<html><body><script>alert(1)</script></body></html>'),
+            'type' => 1,
+        ], ['Accept' => 'application/json'])
+            ->assertUnprocessable();
+    }
+
     public function test_debug_token_endpoint_is_not_exposed(): void
     {
         $this->getJson('/api/v1/utils/getUserToken?user_id=1')

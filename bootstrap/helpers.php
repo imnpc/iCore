@@ -11,6 +11,24 @@ use Plank\Mediable\Facades\MediaUploader;
 use Plank\Mediable\Media;
 
 /**
+ * 判断上传文件内容是否像 HTML/XML 等标记文本（去除 BOM 与空白后以 < 开头）。
+ *
+ * @param  mixed  $file  上传文件对象
+ */
+function upload_content_looks_like_markup(mixed $file): bool
+{
+    $pathname = method_exists($file, 'getPathname') ? $file->getPathname() : null;
+
+    if (! is_string($pathname) || ! is_file($pathname)) {
+        return false;
+    }
+
+    $prefix = ltrim((string) file_get_contents($pathname, false, null, 0, 4096), "\xEF\xBB\xBF \t\r\n\0");
+
+    return str_starts_with($prefix, '<');
+}
+
+/**
  * 上传图片或文件到媒体库。
  *
  * @param  mixed  $uploadedFile  上传文件对象
@@ -19,19 +37,29 @@ use Plank\Mediable\Media;
 function upload_images($uploadedFile, array $options = []): false|Media
 {
     try {
+        // 内容像标记文本的文件直接拒绝，避免复用时存入公共磁盘形成存储型 XSS。
+        if (upload_content_looks_like_markup($uploadedFile)) {
+            return false;
+        }
         // 获取上传类型和允许的媒体类型
         $type = $options['type'] ?? 'images';
         $allowedTypes = $type === 'images'
             ? [Media::TYPE_IMAGE]
             : getAllowedAggregateTypes($type);
-        $directory = $options['directory'] ?? 'uploads';
-        // $tag = $options['tag'] ?? 'images';
+        $directory = (string) ($options['directory'] ?? 'uploads');
+        // 仅保留安全的路径片段，避免目录参数被传入 ../ 等片段造成路径穿越。
+        $segments = array_values(array_filter(
+            explode('/', str_replace('\\', '/', $directory)),
+            static fn (string $segment): bool => $segment !== '' && $segment !== '..' && preg_match('/^[A-Za-z0-9_-]+$/', $segment) === 1
+        ));
+        $directory = $segments === [] ? 'uploads' : implode('/', $segments);
 
         // 基础配置
         $disk = (string) (config('mediable.default_disk') ?: config('filesystems.default', 'public'));
         $uploader = MediaUploader::fromSource($uploadedFile)
             ->toDisk($disk)
             ->toDirectory("{$directory}/".date('Y/m/d')) // 按类型和日期存储
+            ->setStrictTypeChecking(true) // 内容类型与扩展名必须一致，拒绝多态文件绕过
             ->setAllowedAggregateTypes($allowedTypes); // 设置允许的文件类型
 
         // 保留原始文件名配置
@@ -75,11 +103,12 @@ function getUploadType(?int $typeCode): string
 function getAllowedAggregateTypes(string $type): array
 {
     return match ($type) {
-        'images' => [Media::TYPE_IMAGE, Media::TYPE_IMAGE_VECTOR],
+        // 图片类型不含 SVG 矢量图，避免可执行脚本的 SVG 被存入公共磁盘形成存储型 XSS。
+        'images' => [Media::TYPE_IMAGE],
         'files' => [Media::TYPE_PDF, Media::TYPE_DOCUMENT, Media::TYPE_ARCHIVE, Media::TYPE_SPREADSHEET,
             Media::TYPE_PRESENTATION],
         'media' => [Media::TYPE_AUDIO, Media::TYPE_VIDEO],
-        default => [Media::TYPE_IMAGE, Media::TYPE_IMAGE_VECTOR], // 默认只允许图片
+        default => [Media::TYPE_IMAGE], // 默认只允许图片
     };
 }
 
@@ -154,7 +183,10 @@ function get_ip(): string
         return '';
     }
 
-    return trim($data);
+    $ip = trim((string) $data);
+
+    // 只接受合法 IP，避免响应内容被当作主机或日志注入继续使用。
+    return filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : '';
 }
 
 /**
@@ -168,6 +200,11 @@ function get_ip(): string
  */
 function send_sms(string $mobile, int $code): array
 {
+    // 手机号只允许数字与可选的前导加号，避免特殊字符注入网关查询参数。
+    if (preg_match('/^\+?[0-9]{5,20}$/', $mobile) !== 1) {
+        throw new InvalidArgumentException('手机号格式不正确');
+    }
+
     $sign = config('easysms.sms_sign_name');
     $easySms = new EasySms(config('easysms'));
     // 仅在自定义网关类存在时注册，避免 Class not found 直接致命。
@@ -193,6 +230,12 @@ function createNO(string $model, string $field): bool|string
     // 仅允许白名单模型，避免任意类实例化。
     if (! preg_match('/^[A-Za-z][A-Za-z0-9]*$/', $model)) {
         Log::warning('生成单号失败-非法模型名-'.$model);
+
+        return false;
+    }
+    // 查询字段只允许合法列名，避免字段参数被复用时拼入查询条件造成注入。
+    if (! preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $field)) {
+        Log::warning('生成单号失败-非法字段名');
 
         return false;
     }
@@ -361,12 +404,11 @@ function express(string $express_sn, string $express_code): mixed
     $host = 'https://wdexpress.market.alicloudapi.com'; // API 访问链接
     $path = '/gxali'; // API 访问后缀
     $appcode = config('app.aliyun_appcode');
-    $querys = "n={$express_sn}&t={$express_code}"; // 参数写在这里
-    $url = $host.$path.'?'.$querys;
 
     $client = new Client;
-    $response = $client->request('GET', $url, [
+    $response = $client->request('GET', $host.$path, [
         'verify' => true,
+        'query' => ['n' => $express_sn, 't' => $express_code], // 查询参数统一编码，避免参数注入
         'headers' => [
             'Authorization' => 'APPCODE '.$appcode,
         ],
@@ -398,8 +440,8 @@ function eidCheck(string $name, string $number): bool|string
     $method = 'POST';
     $headers = [];
     array_push($headers, 'Authorization:APPCODE '.$appcode);
-    $querys = 'idcard='.$number.'&name='.urlencode($name);
-    $url = $host.$path.'?'.$querys;
+    // 查询参数统一编码，避免身份证号或姓名中的特殊字符注入额外参数。
+    $url = $host.$path.'?'.http_build_query(['idcard' => $number, 'name' => $name]);
 
     $curl = curl_init();
     curl_setopt($curl, CURLOPT_CUSTOMREQUEST, $method);
